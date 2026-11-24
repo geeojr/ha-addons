@@ -25,19 +25,32 @@ class Stream {
   /** Sound is going out now (not the silence between calls). */
   get sounding() { return this.running && Date.now() - this.lastAudioAt < 300; }
 
-  start(gainDb) {
+  /** format: 'mp3', or 'wav' - uncompressed, which a speaker that buffers by size starts far sooner. */
+  start(gainDb, format) {
     if (this.proc) return;
+    this.format = format === 'wav' ? 'wav' : 'mp3'; this.bytes = 0;
     this.failed = null; this.line = []; this.sent = 0; this.recent = [];
     const args = ['-hide_banner', '-loglevel', 'error', '-fflags', '+nobuffer', '-probesize', '2048', '-analyzeduration', '0', '-f', 'ogg', '-i', 'pipe:0',
       ...(gainDb ? ['-af', `volume=${Number(gainDb)}dB`] : []),
-      '-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k', '-write_xing', '0', '-id3v2_version', '0', '-flush_packets', '1', '-f', 'mp3', 'pipe:1'];
+      ...(this.format === 'wav' ? ['-ac', '2', '-ar', '44100', '-flush_packets', '1', '-f', 's16le', 'pipe:1']
+        : ['-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k', '-write_xing', '0', '-id3v2_version', '0', '-flush_packets', '1', '-f', 'mp3', 'pipe:1'])];
     const proc = spawn(this.opts.ffmpeg || 'ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.proc = proc;
     this.ogg = new OggOpus();
     proc.stdin.on('error', () => {});
     proc.stdout.on('data', (b) => {
+      if (this.format === 'wav') {
+        // Each listener must start on a whole sample (4 bytes: 16 bits, two channels).
+        for (const r of this.readers) {
+          if (r.skip == null) r.skip = (4 - (this.bytes % 4)) % 4;
+          if (r.skip >= b.length) { r.skip -= b.length; continue; }
+          r.res.write(r.skip ? b.subarray(r.skip) : b); r.skip = 0;
+        }
+        this.bytes += b.length;
+        return;
+      }
       this.recent.push(b); if (this.recent.length > 8) this.recent.shift();
-      for (const r of this.readers) r.write(b);
+      for (const r of this.readers) r.res.write(b);
     });
     let err = '';
     proc.stderr.on('data', (b) => { if (err.length < 2000) err += b; });
@@ -78,17 +91,29 @@ class Stream {
     clearInterval(this.timer); this.timer = null;
     const p = this.proc; this.proc = null;
     if (p) { try { p.kill('SIGKILL'); } catch { /* gone */ } }
-    for (const r of this.readers) r.end();
+    for (const r of this.readers) r.res.end();
     this.readers.clear(); this.line = [];
   }
 
   serve(req, res) {
-    res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'Accept-Ranges': 'none', 'icy-name': 'Radio Monitor' });
+    const wav = this.format === 'wav';
+    // An endless WAV says it is as long as a WAV can be.
+    res.writeHead(200, { 'Content-Type': wav ? 'audio/wav' : 'audio/mpeg', 'Cache-Control': 'no-store', 'Accept-Ranges': 'none', 'icy-name': 'Radio Monitor', ...(wav ? { 'Content-Length': 0xffffffff } : {}) });
     if (req.method === 'HEAD' || !this.proc) { res.end(); return; }
-    for (const b of this.recent) res.write(b);
-    this.readers.add(res);
-    res.on('close', () => this.readers.delete(res));
+    if (wav) res.write(wavHeader()); else for (const b of this.recent) res.write(b);
+    const reader = { res, skip: null };
+    this.readers.add(reader);
+    res.on('close', () => this.readers.delete(reader));
   }
+}
+
+function wavHeader() {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(0xffffffff, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22);      // PCM, two channels
+  h.writeUInt32LE(44100, 24); h.writeUInt32LE(44100 * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36); h.writeUInt32LE(0xffffffff - 44, 40);
+  return h;
 }
 
 module.exports = { Stream, SILENCE };

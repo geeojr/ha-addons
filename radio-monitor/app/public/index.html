@@ -99,6 +99,9 @@
       <label>Play calls
         <select id="output"><option value="announce">as announcements, over what is playing</option><option value="stream">as a live stream, in place of what is playing</option></select>
       </label>
+      <label>Stream as
+        <select id="streamFormat"><option value="mp3">MP3 (plays anywhere; a speaker may be several seconds behind)</option><option value="wav">WAV, uncompressed (least delay)</option></select>
+      </label>
       <div><button id="streamStart" hidden>Start the stream on the speakers again</button></div>
     </div>
     <p class="small dim" id="outputNote"></p>
@@ -238,9 +241,10 @@ function render() {
   $('test1').disabled = $('test2').disabled = !chosen;
 
   // settings
-  for (const k of ['output', 'startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) setVal($(k), S.settings[k]);
+  for (const k of ['output', 'streamFormat', 'startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) setVal($(k), S.settings[k]);
   const st = S.settings.output === 'stream';
   $('streamStart').hidden = !(st && S.armed);
+  $('streamFormat').closest('label').hidden = !st;
   for (const k of ['startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs']) $(k).closest('label').hidden = st;
   $('outputNote').textContent = st ? 'The speakers play one endless stream, like a radio station: calls as they happen, silence between them. It becomes the speakers\' source, so music that was playing stops, and a speaker is a few seconds behind. Switching listening on starts it on the chosen speakers; switching it off stops them.' : 'Each call is played like a spoken alert: the music is turned down for it and comes back after. One call at a time.';
 
@@ -269,7 +273,7 @@ $('channels').addEventListener('change', (e) => {
 $('speakers').addEventListener('change', (e) => { if (e.target.dataset.sp) act('speaker', { entityId: e.target.dataset.sp, on: e.target.checked }); });
 $('spkRefresh').onclick = () => act('speakers/refresh');
 $('volume').onchange = (e) => act('settings', { volume: e.target.value });
-for (const k of ['output', 'startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) $(k).onchange = (e) => act('settings', { [k]: e.target.value });
+for (const k of ['output', 'streamFormat', 'startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) $(k).onchange = (e) => act('settings', { [k]: e.target.value });
 const tested = (j, heard) => { if (j) $('testNote').textContent = j.fetched ? 'The speaker fetched it. ' + heard : 'No speaker asked for the sound within six seconds: it was told to play it but did not come for it.'; };
 $('test1').onclick = async () => { $('testNote').textContent = 'Sending…'; tested(await act('test', { paced: false }), 'You should hear six beeps, a second apart.'); };
 $('test2').onclick = async () => { $('testNote').textContent = 'Sending…'; tested(await act('test', { paced: true }), 'If you hear six beeps starting within two or three seconds, the speakers can play a call while it is still going on. If you hear nothing, or all of them late, leave “Start playing a call” on “when it has ended”.'); };

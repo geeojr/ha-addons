@@ -42,7 +42,7 @@ function loadJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 function saveJson(p, v) { fs.mkdirSync(path.dirname(p), { recursive: true }); const tmp = p + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(tmp, p); }
 
 // ---------- what is kept ----------
-const DEFAULTS = { output: 'announce', streamKey: '', switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'end', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
+const DEFAULTS = { output: 'announce', streamFormat: 'mp3', streamKey: '', switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'end', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
 const state = { ...DEFAULTS, ...loadJson(STATE_PATH, {}) };
 const save = () => saveJson(STATE_PATH, state);
 if (!state.streamKey) { state.streamKey = randomBytes(12).toString('hex'); save(); }
@@ -66,7 +66,7 @@ const line = new Line({
   control: (op) => { if (sw) sw.control(op); },
   changed: () => publishSoon(),
 }, lineSettings());
-const stream = new Stream({ onFail: (why) => { log('the stream stopped:', why); rt.problem = `The stream stopped (${why}).`; if (state.armed && streaming()) setTimeout(() => { if (state.armed && streaming() && !stream.running) stream.start(state.gainDb); }, 2000); } });
+const stream = new Stream({ onFail: (why) => { log('the stream stopped:', why); rt.problem = `The stream stopped (${why}).`; if (state.armed && streaming()) setTimeout(() => { if (state.armed && streaming() && !stream.running) stream.start(state.gainDb, state.streamFormat); }, 2000); } });
 
 // ---------- the switch ----------
 const label = (channelId) => (rt.channels.find((c) => c.id === channelId) || {}).label || 'channel';
@@ -148,7 +148,7 @@ function arm(on) {
   if (state.armed) listenNow(); else if (sw) sw.control('stop');
   log(state.armed ? 'listening' : 'stopped listening');
   if (streaming()) {
-    if (state.armed) { stream.start(state.gainDb); startStreamOnSpeakers(); }
+    if (state.armed) { stream.start(state.gainDb, state.streamFormat); startStreamOnSpeakers(); }
     else { const targets = chosenSpeakers(); stream.stop(); if (targets.length) HA.stop(targets).catch((e) => log('could not stop the speakers:', e.message)); }
   } else stream.stop();
   publishSoon();
@@ -160,7 +160,7 @@ async function startStreamOnSpeakers() {
     await loadSpeakers(false);
     const targets = chosenSpeakers();
     if (targets.length === 0) throw new Error('no speaker is chosen');
-    const url = `${await clipBase()}/stream/${state.streamKey}.mp3`;
+    const url = `${await clipBase()}/stream/${state.streamKey}.${state.streamFormat === 'wav' ? 'wav' : 'mp3'}`;
     rt.clipUrl = url;
     await HA.playStream(targets, url);
     log(`stream started on ${targets.length} speaker(s)`);
@@ -337,7 +337,7 @@ function snapshot() {
     channels: rt.channels.map((c) => ({ ...c, on: rt.selected.has(c.id), role: rt.roles[c.id] || 'scan' })),
     speakers: rt.speakers.map((s) => ({ ...s, on: state.speakers.includes(s.entityId) })),
     now, last: rt.last, waiting: ((st.waiting || []).length) + line.queue.length, missed: st.missed || 0,
-    settings: { output: state.output, volume: state.volume, startAt: state.startAt, maxClipS: state.maxClipS, minCallS: state.minCallS, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb },
+    settings: { output: state.output, streamFormat: state.streamFormat, volume: state.volume, startAt: state.startAt, maxClipS: state.maxClipS, minCallS: state.minCallS, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb },
     stats: line.stats, clipUrl: rt.clipUrl || null, ha: HA.available, mqtt: rt.mqtt, dashboard: state.dashboard, log: logLines.slice(0, 30),
   };
 }
@@ -484,7 +484,7 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname.replace(/\/+/g, '/');
-  if ((req.method === 'GET' || req.method === 'HEAD') && p === `/stream/${state.streamKey}.mp3`) {
+  if ((req.method === 'GET' || req.method === 'HEAD') && (p === `/stream/${state.streamKey}.mp3` || p === `/stream/${state.streamKey}.wav`)) {
     const who = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const at = Date.now();
     log(`stream asked for (${req.method}) by ${who}${stream.running ? '' : ', but it is not running'}`);
@@ -532,6 +532,12 @@ const server = http.createServer(async (req, res) => {
     else if (p === '/api/settings') {
       const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : d);
       if (b.output !== undefined) setOutput(String(b.output));
+      if (b.streamFormat !== undefined && (b.streamFormat === 'wav' ? 'wav' : 'mp3') !== state.streamFormat) {
+        const was = state.armed && streaming();
+        if (was) arm(false);
+        state.streamFormat = b.streamFormat === 'wav' ? 'wav' : 'mp3'; save();
+        if (was) arm(true);
+      }
       if (b.volume !== undefined) state.volume = Math.round(num(b.volume, 0, 100, state.volume));
       if (b.startAt !== undefined) state.startAt = b.startAt === 'end' ? 'end' : 'start';
       if (b.maxClipS !== undefined) state.maxClipS = Math.round(num(b.maxClipS, 5, 300, state.maxClipS));
@@ -561,7 +567,7 @@ async function main() {
   try { mq = await HA.mqttConnect(BASE, command, log); rt.mqtt = !!mq; if (!mq) log('no MQTT broker: no entities, the panel still works'); } catch (e) { log('mqtt:', e.message); }
   setInterval(async () => { const before = rt.speakers.map((s) => s.entityId).join(); await loadSpeakers(true); if (before !== rt.speakers.map((s) => s.entityId).join()) publishAll(); }, 5 * 60 * 1000);
   line.arm(state.armed && !streaming());
-  if (state.armed && streaming()) stream.start(state.gainDb);
+  if (state.armed && streaming()) stream.start(state.gainDb, state.streamFormat);
   connect();
 }
 
