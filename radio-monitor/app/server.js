@@ -22,6 +22,8 @@
 const fs = require('fs'), path = require('path'), os = require('os'), http = require('http');
 const { Clips } = require('./lib/clips');
 const { Line } = require('./lib/line');
+const { Stream } = require('./lib/stream');
+const { randomBytes } = require('crypto');
 const { Switch, startPairing, pollPairing, cleanUrl } = require('./lib/switch');
 const HA = require('./lib/ha');
 
@@ -40,9 +42,11 @@ function loadJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 function saveJson(p, v) { fs.mkdirSync(path.dirname(p), { recursive: true }); const tmp = p + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(tmp, p); }
 
 // ---------- what is kept ----------
-const DEFAULTS = { switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'end', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
+const DEFAULTS = { output: 'announce', streamKey: '', switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'end', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
 const state = { ...DEFAULTS, ...loadJson(STATE_PATH, {}) };
 const save = () => saveJson(STATE_PATH, state);
+if (!state.streamKey) { state.streamKey = randomBytes(12).toString('hex'); save(); }
+const streaming = () => state.output === 'stream';
 
 // ---------- what is known now ----------
 const rt = {
@@ -62,6 +66,7 @@ const line = new Line({
   control: (op) => { if (sw) sw.control(op); },
   changed: () => publishSoon(),
 }, lineSettings());
+const stream = new Stream({ onFail: (why) => { log('the stream stopped:', why); rt.problem = `The stream stopped (${why}).`; if (state.armed && streaming()) setTimeout(() => { if (state.armed && streaming() && !stream.running) stream.start(state.gainDb); }, 2000); } });
 
 // ---------- the switch ----------
 const label = (channelId) => (rt.channels.find((c) => c.id === channelId) || {}).label || 'channel';
@@ -85,7 +90,7 @@ function connect() {
     down: (why) => { if (rt.connected) log('connection to the switch dropped'); rt.connected = false; rt.listener = null; line.reset(); if (why) rt.problem = `The switch could not be reached (${why}).`; publishSoon(); },
     unauthenticated: () => { log('the switch no longer accepts this pairing'); forget('The switch no longer accepts this pairing. Pair again.'); },
     event: (type) => { if (type === 'radio-monitor.radio.config' || type === 'radio-monitor.channels.changed') refreshSoon(); },
-    frame: (channelId, sessionId, opus) => line.frame(channelId, sessionId, opus),
+    frame: (channelId, sessionId, opus) => { if (!streaming()) line.frame(channelId, sessionId, opus); else if (state.armed && !rt.userPaused) { rt.heard = Line.key(channelId, sessionId); stream.push(opus); } },
     state: (st) => { rt.listener = st; line.state(st); },
   });
   sw.connect();
@@ -134,14 +139,43 @@ async function listenNow() {
   if (r && r.denied && r.denied.length) log('the switch refused', r.denied.length, 'channel(s)');
   // A new listening session starts unpaused; the line says again what it wants.
   line.sentPaused = false; line.tick();
+  if (streaming() && rt.userPaused) sw.control('pause');
 }
 
 function arm(on) {
   state.armed = !!on; save();
-  line.arm(state.armed);
+  line.arm(state.armed && !streaming());
   if (state.armed) listenNow(); else if (sw) sw.control('stop');
   log(state.armed ? 'listening' : 'stopped listening');
+  if (streaming()) {
+    if (state.armed) { stream.start(state.gainDb); startStreamOnSpeakers(); }
+    else { const targets = chosenSpeakers(); stream.stop(); if (targets.length) HA.stop(targets).catch((e) => log('could not stop the speakers:', e.message)); }
+  } else stream.stop();
   publishSoon();
+}
+
+/** Tell the chosen speakers to play the stream. It becomes their source, in place of what they were playing. */
+async function startStreamOnSpeakers() {
+  try {
+    await loadSpeakers(false);
+    const targets = chosenSpeakers();
+    if (targets.length === 0) throw new Error('no speaker is chosen');
+    const url = `${await clipBase()}/stream/${state.streamKey}.mp3`;
+    rt.clipUrl = url;
+    await HA.playStream(targets, url);
+    log(`stream started on ${targets.length} speaker(s)`);
+  } catch (e) { log('could not start the stream on the speakers:', e.message); rt.problem = `The stream could not be started on the speakers: ${e.message}`; }
+}
+
+/** Announcements over what is playing, or an endless stream the speakers play as their source. */
+function setOutput(output) {
+  const next = output === 'stream' ? 'stream' : 'announce';
+  if (next === state.output) return;
+  const was = state.armed;
+  if (was) arm(false);
+  state.output = next; save();
+  log(next === 'stream' ? 'now playing as a stream' : 'now playing as announcements');
+  if (was) arm(true);
 }
 
 async function setChannels(next) {
@@ -165,9 +199,9 @@ async function setRole(channelId, role) {
   publishSoon();
 }
 
-function pause(on) { rt.userPaused = !!on; line.pause(rt.userPaused); publishSoon(); }
-function skip() { if (sw) sw.control('skip'); line.dropAll(true); line.tick(); }
-function catchUp() { if (sw) sw.control('clear'); line.dropAll(false); line.tick(); }
+function pause(on) { rt.userPaused = !!on; line.pause(rt.userPaused); if (streaming() && state.armed && sw) { sw.control(rt.userPaused ? 'pause' : 'resume'); if (rt.userPaused) stream.clear(); } publishSoon(); }
+function skip() { if (sw) sw.control('skip'); stream.clear(); line.dropAll(true); line.tick(); }
+function catchUp() { if (sw) sw.control('clear'); stream.clear(); line.dropAll(false); line.tick(); }
 
 // ---------- pairing ----------
 async function pair(url, name) {
@@ -280,6 +314,12 @@ async function testSound(paced) {
 
 // ---------- what is playing ----------
 function nowPlaying() {
+  if (streaming()) {
+    if (!stream.sounding || !rt.heard) return null;
+    const [channelId, sessionId] = rt.heard.split('|');
+    if (rt.heardSince?.key !== rt.heard) rt.heardSince = { key: rt.heard, at: Date.now() };
+    return { ...describe({ key: rt.heard, channelId, sessionId }), since: rt.heardSince.at, part: 'live' };
+  }
   const run = line.sounding;
   if (!run) return null;
   return { ...describe(run), since: run.announcedAt, part: run.closed ? 'whole' : 'still going' };
@@ -297,7 +337,7 @@ function snapshot() {
     channels: rt.channels.map((c) => ({ ...c, on: rt.selected.has(c.id), role: rt.roles[c.id] || 'scan' })),
     speakers: rt.speakers.map((s) => ({ ...s, on: state.speakers.includes(s.entityId) })),
     now, last: rt.last, waiting: ((st.waiting || []).length) + line.queue.length, missed: st.missed || 0,
-    settings: { volume: state.volume, startAt: state.startAt, maxClipS: state.maxClipS, minCallS: state.minCallS, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb },
+    settings: { output: state.output, volume: state.volume, startAt: state.startAt, maxClipS: state.maxClipS, minCallS: state.minCallS, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb },
     stats: line.stats, clipUrl: rt.clipUrl || null, ha: HA.available, mqtt: rt.mqtt, dashboard: state.dashboard, log: logLines.slice(0, 30),
   };
 }
@@ -444,6 +484,14 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname.replace(/\/+/g, '/');
+  if ((req.method === 'GET' || req.method === 'HEAD') && p === `/stream/${state.streamKey}.mp3`) {
+    const who = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    const at = Date.now();
+    log(`stream asked for (${req.method}) by ${who}${stream.running ? '' : ', but it is not running'}`);
+    if (req.method === 'GET') res.on('close', () => log(`${who} left the stream after ${Math.round((Date.now() - at) / 1000)} s`));
+    stream.serve(req, res);
+    return;
+  }
   const clip = p.match(/^\/clip\/([0-9a-f]{24})\.mp3$/);
   if (clip && (req.method === 'GET' || req.method === 'HEAD')) {
     const c = clips.get(clip[1]);
@@ -483,6 +531,7 @@ const server = http.createServer(async (req, res) => {
     else if (p === '/api/speakers/refresh') { await loadSpeakers(true); publishAll(); }
     else if (p === '/api/settings') {
       const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : d);
+      if (b.output !== undefined) setOutput(String(b.output));
       if (b.volume !== undefined) state.volume = Math.round(num(b.volume, 0, 100, state.volume));
       if (b.startAt !== undefined) state.startAt = b.startAt === 'end' ? 'end' : 'start';
       if (b.maxClipS !== undefined) state.maxClipS = Math.round(num(b.maxClipS, 5, 300, state.maxClipS));
@@ -491,6 +540,7 @@ const server = http.createServer(async (req, res) => {
       if (b.lagMs !== undefined) state.lagMs = Math.round(num(b.lagMs, 0, 5000, state.lagMs));
       if (b.gainDb !== undefined) state.gainDb = num(b.gainDb, -20, 20, state.gainDb);
       save(); line.set(lineSettings()); publishSoon();
+    } else if (p === '/api/stream/start') { if (!(state.armed && streaming())) throw new Error('Switch listening on first, with calls played as a stream.'); await startStreamOnSpeakers();
     } else if (p === '/api/test') { await loadSpeakers(false); json(200, { ok: true, ...(await testSound(b.paced === true)), state: snapshot() }); return; }
     else if (p === '/api/dashboard') {
       if (b.on === false) { state.dashboard = false; save(); } else { const n = await writeDashboard(); state.dashboard = true; save(); log('dashboard written,', n, 'entities'); }
@@ -506,10 +556,12 @@ async function main() {
   server.listen(PORT, '0.0.0.0', () => log(`radio-monitor-player ${VERSION} on port ${PORT}${HA.available ? '' : ' (no Home Assistant: nothing will be played)'}`));
   setInterval(() => line.tick(), 100);
   setInterval(() => { clips.sweep(); }, 30000);
+  setInterval(() => { if (streaming() && state.armed) publishSoon(); }, 500);
   await loadSpeakers(true);
   try { mq = await HA.mqttConnect(BASE, command, log); rt.mqtt = !!mq; if (!mq) log('no MQTT broker: no entities, the panel still works'); } catch (e) { log('mqtt:', e.message); }
   setInterval(async () => { const before = rt.speakers.map((s) => s.entityId).join(); await loadSpeakers(true); if (before !== rt.speakers.map((s) => s.entityId).join()) publishAll(); }, 5 * 60 * 1000);
-  line.arm(state.armed);
+  line.arm(state.armed && !streaming());
+  if (state.armed && streaming()) stream.start(state.gainDb);
   connect();
 }
 

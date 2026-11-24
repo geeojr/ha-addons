@@ -29,6 +29,24 @@ A newly paired player starts quiet: mode **Scan**, every channel off, not listen
 | **Speakers** | Any media player that can play announcements, and media player groups. A speaker that is also in a chosen group is not played twice. |
 | **Announcement volume** | 0 leaves each speaker's own announcement volume. |
 
+### Two ways of playing
+
+*How calls are played → Play calls*:
+
+- **As announcements, over what is playing** (the default). Each call is a clip played like a
+  spoken alert: music is turned down for it and comes back after. One clip at a time; a call is
+  heard after it has ended.
+- **As a live stream, in place of what is playing.** The add-on makes one endless MP3 stream -
+  calls as they happen, silence between them - and the chosen speakers play it like a radio
+  station. Calls are heard as they are spoken (a speaker is a few seconds behind, its own
+  buffering), a Live channel really cuts in, and nothing is cut into clips. But the stream is the
+  speakers' source: music that was playing stops, and playing something else on a speaker takes
+  it off the stream. Switching *Listening* on starts the stream on the chosen speakers and
+  switching it off stops them; *Start the stream on the speakers again* puts a speaker back.
+  The stream's address (shown in the log) can also be played by anything else on the network.
+
+The rest of this section is about announcements.
+
 ### One call at a time
 
 A speaker plays one announcement at a time and it cannot be mixed or cut. So every call becomes

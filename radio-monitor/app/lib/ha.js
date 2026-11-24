@@ -52,6 +52,10 @@ function announce(entityIds, url, volume) {
   return core('POST', '/api/services/media_player/play_media', data);
 }
 
+/** Play an endless stream on speakers as their source: it takes the place of what they were playing. */
+const playStream = (entityIds, url) => core('POST', '/api/services/media_player/play_media', { entity_id: entityIds, media_content_id: url, media_content_type: 'music', extra: { title: 'Radio Monitor' } });
+const stop = (entityIds) => core('POST', '/api/services/media_player/media_stop', { entity_id: entityIds });
+
 /** The address speakers on the network reach this machine at. */
 async function lanAddress() {
   try {
@@ -129,4 +133,4 @@ async function saveDashboard(urlPath, title, icon, config) {
   ]);
 }
 
-module.exports = { available, core, speakers, announce, lanAddress, mqttConnect, saveDashboard };
+module.exports = { available, core, speakers, announce, playStream, stop, lanAddress, mqttConnect, saveDashboard };
