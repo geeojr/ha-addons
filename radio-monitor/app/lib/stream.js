@@ -30,13 +30,13 @@ class Stream {
     this.failed = null; this.line = []; this.sent = 0; this.recent = [];
     const args = ['-hide_banner', '-loglevel', 'error', '-fflags', '+nobuffer', '-probesize', '2048', '-analyzeduration', '0', '-f', 'ogg', '-i', 'pipe:0',
       ...(gainDb ? ['-af', `volume=${Number(gainDb)}dB`] : []),
-      '-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '96k', '-write_xing', '0', '-id3v2_version', '0', '-flush_packets', '1', '-f', 'mp3', 'pipe:1'];
+      '-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '192k', '-write_xing', '0', '-id3v2_version', '0', '-flush_packets', '1', '-f', 'mp3', 'pipe:1'];
     const proc = spawn(this.opts.ffmpeg || 'ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.proc = proc;
     this.ogg = new OggOpus();
     proc.stdin.on('error', () => {});
     proc.stdout.on('data', (b) => {
-      this.recent.push(b); if (this.recent.length > 40) this.recent.shift();
+      this.recent.push(b); if (this.recent.length > 8) this.recent.shift();
       for (const r of this.readers) r.write(b);
     });
     let err = '';
