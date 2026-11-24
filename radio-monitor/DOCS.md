@@ -60,15 +60,18 @@ has finished - it cannot break into it.
 
 ### When a call starts playing
 
-By default a call is played **when it has ended**: the speakers are given a complete file, the
-same as a spoken weather alert. A transmission that goes on and on (a weather broadcast) is cut
-into clips of 30 seconds (*Longest clip*), played one after the other.
+By default a call is announced **while it is still going on**: as soon as it holds a second of
+audio, with the speakers fed the rest as it arrives. On Sonos speakers that is under two seconds
+behind the radio (heard on the owner's, 2026-11-24).
 
-*Start playing a call: while it is still going on* announces a call as soon as it holds a second
-of audio and feeds the speakers the rest as it arrives. Whether a speaker plays such a clip
-depends on the speaker. **Test sound, made as it plays** in the panel tells you: six beeps a
-second apart - if they start within two or three seconds, it works; if you hear nothing, or all
-of them late, leave the setting on *when it has ended*.
+A speaker that cannot play a clip that is still being made stays silent on such a call. **Test
+sound, made as it plays** in the panel tells you: six beeps a second apart, starting within two
+or three seconds. If you hear nothing, set *Start playing a call* to *when it has ended*: the
+speakers are then given a complete file, a call is heard after it is over, and a transmission
+that goes on and on (a weather broadcast) is cut into clips of 30 seconds (*Longest clip*).
+
+How far the music is turned down for a call is the speaker's own doing; there is no setting for
+it here or in Home Assistant. *Announcement volume* sets how loud the call is.
 
 Both test buttons say whether the speaker came for the sound at all.
 

@@ -42,7 +42,7 @@ function loadJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 function saveJson(p, v) { fs.mkdirSync(path.dirname(p), { recursive: true }); const tmp = p + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(tmp, p); }
 
 // ---------- what is kept ----------
-const DEFAULTS = { output: 'announce', streamFormat: 'mp3', streamKey: '', switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'end', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
+const DEFAULTS = { output: 'announce', streamFormat: 'mp3', streamKey: '', switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'start', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
 const state = { ...DEFAULTS, ...loadJson(STATE_PATH, {}) };
 const save = () => saveJson(STATE_PATH, state);
 if (!state.streamKey) { state.streamKey = randomBytes(12).toString('hex'); save(); }
