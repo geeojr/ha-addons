@@ -97,7 +97,10 @@
     <h2>How calls are played</h2>
     <div class="fields">
       <label>Start playing a call
-        <select id="startAt"><option value="start">while it is still going on</option><option value="end">when it has ended</option></select>
+        <select id="startAt"><option value="end">when it has ended</option><option value="start">while it is still going on</option></select>
+      </label>
+      <label>Longest clip, when played after it has ended (seconds)
+        <input type="number" id="maxClipS" min="5" max="300" step="5">
       </label>
       <label>Shortest call played (seconds)
         <input type="number" id="minCallS" min="0" max="10" step="0.1">
@@ -228,7 +231,7 @@ function render() {
   $('test1').disabled = $('test2').disabled = !chosen;
 
   // settings
-  for (const k of ['startAt', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) setVal($(k), S.settings[k]);
+  for (const k of ['startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) setVal($(k), S.settings[k]);
 
   // HA
   $('haNote').textContent = S.mqtt ? 'Everything here is also in Home Assistant as entities of the device “Radio Monitor”: listening, pause, mode, a switch for each channel and each speaker, and what is playing.' : 'No MQTT broker was found, so there are no entities. Install the Mosquitto broker add-on and restart this one.';
@@ -255,9 +258,10 @@ $('channels').addEventListener('change', (e) => {
 $('speakers').addEventListener('change', (e) => { if (e.target.dataset.sp) act('speaker', { entityId: e.target.dataset.sp, on: e.target.checked }); });
 $('spkRefresh').onclick = () => act('speakers/refresh');
 $('volume').onchange = (e) => act('settings', { volume: e.target.value });
-for (const k of ['startAt', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) $(k).onchange = (e) => act('settings', { [k]: e.target.value });
-$('test1').onclick = async () => { $('testNote').textContent = 'Sent. Six beeps, a second apart.'; await act('test', { paced: false }); };
-$('test2').onclick = async () => { $('testNote').textContent = 'Sent. If the first beep comes within two or three seconds, the speakers can play a call while it is still going on. If they all come after about seven seconds, set “Start playing a call” to “when it has ended”.'; await act('test', { paced: true }); };
+for (const k of ['startAt', 'maxClipS', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) $(k).onchange = (e) => act('settings', { [k]: e.target.value });
+const tested = (j, heard) => { if (j) $('testNote').textContent = j.fetched ? 'The speaker fetched it. ' + heard : 'No speaker asked for the sound within six seconds: it was told to play it but did not come for it.'; };
+$('test1').onclick = async () => { $('testNote').textContent = 'Sending…'; tested(await act('test', { paced: false }), 'You should hear six beeps, a second apart.'); };
+$('test2').onclick = async () => { $('testNote').textContent = 'Sending…'; tested(await act('test', { paced: true }), 'If you hear six beeps starting within two or three seconds, the speakers can play a call while it is still going on. If you hear nothing, or all of them late, leave “Start playing a call” on “when it has ended”.'); };
 $('dash').onclick = () => act('dashboard', {});
 
 load();

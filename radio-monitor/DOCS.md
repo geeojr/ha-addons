@@ -40,13 +40,19 @@ That is also the limit of **Hybrid** here: a Live channel is played ahead of eve
 and interrupts a call at the switch, but on the speakers it starts when the clip that is sounding
 has finished - it cannot break into it.
 
-### Playing a call while it is still going on
+### When a call starts playing
 
-By default a call is announced as soon as it holds a second of audio, and the speakers are fed
-the rest as it arrives. Whether a speaker plays such a clip as it comes in, or waits for all of
-it, depends on the speaker. **Test sound, made as it plays** in the panel tells you: six beeps a
-second apart - if the first comes within two or three seconds, it plays as it comes in; if they
-all come after about seven, set *Start playing a call* to *when it has ended*.
+By default a call is played **when it has ended**: the speakers are given a complete file, the
+same as a spoken weather alert. A transmission that goes on and on (a weather broadcast) is cut
+into clips of 30 seconds (*Longest clip*), played one after the other.
+
+*Start playing a call: while it is still going on* announces a call as soon as it holds a second
+of audio and feeds the speakers the rest as it arrives. Whether a speaker plays such a clip
+depends on the speaker. **Test sound, made as it plays** in the panel tells you: six beeps a
+second apart - if they start within two or three seconds, it works; if you hear nothing, or all
+of them late, leave the setting on *when it has ended*.
+
+Both test buttons say whether the speaker came for the sound at all.
 
 Other settings (panel, *How calls are played*):
 

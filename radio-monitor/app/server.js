@@ -40,7 +40,7 @@ function loadJson(p, dflt) { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 function saveJson(p, v) { fs.mkdirSync(path.dirname(p), { recursive: true }); const tmp = p + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 }); fs.renameSync(tmp, p); }
 
 // ---------- what is kept ----------
-const DEFAULTS = { switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'start', minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
+const DEFAULTS = { switchUrl: '', session: '', name: 'Home Assistant', armed: false, speakers: [], volume: 0, startAt: 'end', maxClipS: 30, minCallS: 1, leadMs: 300, lagMs: 400, gainDb: 0, dashboard: false, published: [] };
 const state = { ...DEFAULTS, ...loadJson(STATE_PATH, {}) };
 const save = () => saveJson(STATE_PATH, state);
 
@@ -54,7 +54,7 @@ let sw = null;
 let mq = null;
 
 const clips = new Clips();
-const lineSettings = () => ({ startAt: state.startAt === 'end' ? 'end' : 'start', minMs: Math.max(0, state.minCallS * 1000), leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb });
+const lineSettings = () => ({ startAt: state.startAt === 'end' ? 'end' : 'start', minMs: Math.max(0, state.minCallS * 1000), maxMs: Math.max(5, state.maxClipS) * 1000, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb });
 const line = new Line({
   now: () => Date.now(),
   newClip: (o) => clips.create(o),
@@ -239,10 +239,16 @@ function chosenSpeakers() {
   return chosen.filter((id) => !inGroup.has(id));
 }
 
-async function playClip(clip) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** `whole`: the speakers are given the clip only once it is complete, as a file of known length. */
+async function playClip(clip, whole) {
   const targets = chosenSpeakers();
   if (targets.length === 0) throw new Error('no speaker is chosen');
+  for (let i = 0; whole && !clip.done && i < 150; i += 1) await sleep(100);
+  if (clip.failed) throw new Error(`the audio could not be made (${clip.failed})`);
   const url = `${await clipBase()}/clip/${clip.id}.mp3`;
+  rt.clipUrl = url;
   await HA.announce(targets, url, state.volume);
   return targets;
 }
@@ -250,7 +256,7 @@ async function playClip(clip) {
 async function announceRun(run) {
   const d = describe(run);
   try {
-    const targets = await playClip(run.clip);
+    const targets = await playClip(run.clip, state.startAt === 'end');
     log(`playing ${d.channel}${d.talkgroup ? ' · ' + d.talkgroup : ''}${d.talker ? ' · ' + d.talker : ''} on ${targets.length} speaker(s)`);
   } catch (e) {
     log(`could not play ${d.channel}: ${e.message}`);
@@ -264,9 +270,12 @@ async function testSound(paced) {
   const seconds = 6;
   const src = `aevalsrc=0.25*sin(2*PI*700*t)*lt(mod(t\\,1)\\,0.15):s=48000:d=${seconds}`;
   const clip = clips.create({ leadMs: state.leadMs, gainDb: 0, durationMs: seconds * 1000, input: [...(paced ? ['-re'] : []), '-f', 'lavfi', '-i', src] });
-  const targets = await playClip(clip);
+  const targets = await playClip(clip, !paced);
   log(`test sound (${paced ? 'made as it plays' : 'whole'}) on ${targets.join(', ')}`);
-  return { clip: clip.id, targets };
+  for (let i = 0; clip.firstFetchAt == null && i < 60; i += 1) await sleep(100);
+  const fetched = clip.firstFetchAt != null;
+  if (!fetched) log('no speaker asked for the test sound within six seconds');
+  return { clip: clip.id, targets, fetched };
 }
 
 // ---------- what is playing ----------
@@ -288,8 +297,8 @@ function snapshot() {
     channels: rt.channels.map((c) => ({ ...c, on: rt.selected.has(c.id), role: rt.roles[c.id] || 'scan' })),
     speakers: rt.speakers.map((s) => ({ ...s, on: state.speakers.includes(s.entityId) })),
     now, last: rt.last, waiting: ((st.waiting || []).length) + line.queue.length, missed: st.missed || 0,
-    settings: { volume: state.volume, startAt: state.startAt, minCallS: state.minCallS, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb },
-    stats: line.stats, ha: HA.available, mqtt: rt.mqtt, dashboard: state.dashboard, log: logLines.slice(0, 30),
+    settings: { volume: state.volume, startAt: state.startAt, maxClipS: state.maxClipS, minCallS: state.minCallS, leadMs: state.leadMs, lagMs: state.lagMs, gainDb: state.gainDb },
+    stats: line.stats, clipUrl: rt.clipUrl || null, ha: HA.available, mqtt: rt.mqtt, dashboard: state.dashboard, log: logLines.slice(0, 30),
   };
 }
 
@@ -438,9 +447,10 @@ const server = http.createServer(async (req, res) => {
   const clip = p.match(/^\/clip\/([0-9a-f]{24})\.mp3$/);
   if (clip && (req.method === 'GET' || req.method === 'HEAD')) {
     const c = clips.get(clip[1]);
-    if (!c) { res.writeHead(404).end(); return; }
+    if (!c) { log(`a clip that is not there was asked for by ${String(req.socket.remoteAddress || '').replace(/^::ffff:/, '')}`); res.writeHead(404).end(); return; }
     const who = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     const at = Date.now();
+    log(`clip asked for (${req.method}) by ${who}, ${c.done ? 'complete' : 'still being made'}${req.headers.range ? ', range ' + req.headers.range : ''}`);
     if (req.method === 'GET') res.on('close', () => log(`clip fetched by ${who} ${at - c.createdAt} ms after it began, sent over ${Date.now() - at} ms${res.writableFinished ? '' : ' (the speaker hung up early)'}`));
     c.serve(req, res);
     return;
@@ -475,6 +485,7 @@ const server = http.createServer(async (req, res) => {
       const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.max(lo, Math.min(hi, Number(v))) : d);
       if (b.volume !== undefined) state.volume = Math.round(num(b.volume, 0, 100, state.volume));
       if (b.startAt !== undefined) state.startAt = b.startAt === 'end' ? 'end' : 'start';
+      if (b.maxClipS !== undefined) state.maxClipS = Math.round(num(b.maxClipS, 5, 300, state.maxClipS));
       if (b.minCallS !== undefined) state.minCallS = num(b.minCallS, 0, 10, state.minCallS);
       if (b.leadMs !== undefined) state.leadMs = Math.round(num(b.leadMs, 0, 2000, state.leadMs));
       if (b.lagMs !== undefined) state.lagMs = Math.round(num(b.lagMs, 0, 5000, state.lagMs));

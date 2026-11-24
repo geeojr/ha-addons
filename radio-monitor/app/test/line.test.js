@@ -116,3 +116,12 @@ test('pausing by hand holds the switch whatever the speakers are doing; disarmin
   line.frame('a', '1', Buffer.alloc(3));
   assert.strictEqual(line.queue.length, 0);
 });
+
+test("with 'end', a transmission that goes on and on is cut into clips of the longest length", () => {
+  const { line, t } = rig({ startAt: 'end', maxMs: 5000 });
+  line.state({ playing: null, live: [{ channelId: 'wx', sessionId: '1' }] });
+  t.talk('wx', '1', 5200);
+  assert.strictEqual(t.announced.length, 1);
+  assert.ok(t.announced[0].clip.audioMs >= 5000 && t.announced[0].clip.audioMs < 5300);
+  assert.strictEqual(line.open.size, 1);          // the rest is already a clip of its own
+});

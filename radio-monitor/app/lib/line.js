@@ -27,7 +27,7 @@ class Line {
    */
   constructor(io, settings) {
     this.io = io;
-    this.s = { startAt: 'start', minMs: 1000, leadMs: 300, tailMs: 600, lagMs: 400, gainDb: 0, ...settings };
+    this.s = { startAt: 'start', minMs: 1000, maxMs: 30000, leadMs: 300, tailMs: 600, lagMs: 400, gainDb: 0, ...settings };
     this.open = new Map();      // key -> run still receiving audio
     this.queue = [];            // runs in the order they began, not yet announced
     this.sounding = null;       // the run on the speakers
@@ -102,7 +102,10 @@ class Line {
     // 1. Stretches that are over.
     for (const run of Array.from(this.open.values())) {
       const quiet = now - run.lastAt;
-      if (quiet >= STALE_MS || (quiet >= GONE_MS && !this.active.has(run.key)) || run.clip.closed) this.closeRun(run);
+      // Announced only when over, a transmission that goes on and on (a weather broadcast)
+      // would never be heard: it is cut into clips of `maxMs`, one after the other.
+      const tooLong = this.s.startAt === 'end' && run.clip.audioMs >= this.s.maxMs;
+      if (quiet >= STALE_MS || (quiet >= GONE_MS && !this.active.has(run.key)) || run.clip.closed || tooLong) this.closeRun(run);
     }
     // 2. Has the clip on the speakers finished?
     const s = this.sounding;
@@ -128,7 +131,11 @@ class Line {
       Promise.resolve(this.io.announce(run)).catch((err) => { run.failed = String((err && err.message) || err); });
     }
     // 4. Hold the switch while the speakers are busy and nothing is arriving.
-    this.held = this.armed && this.open.size === 0 && (this.sounding != null || this.queue.length > 0);
+    // Not while the switch is still sending (a long transmission cut into clips carries on
+    // between them) - unless clips are piling up faster than the speakers play them.
+    const busy = this.sounding != null || this.queue.length > 0;
+    const piling = this.queue.filter((r) => r.closed).length >= 2;
+    this.held = this.armed && busy && ((this.open.size === 0 && this.active.size === 0) || piling);
     const want = this.armed && (this.userPaused || this.held);
     if (this.armed && want !== this.sentPaused) { this.sentPaused = want; this.io.control(want ? 'pause' : 'resume'); }
     if (this.io.changed) this.io.changed();

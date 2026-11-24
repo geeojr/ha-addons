@@ -34,7 +34,7 @@ class Clip {
     const input = opts.input || ['-fflags', '+nobuffer', '-probesize', '2048', '-analyzeduration', '0', '-f', 'ogg', '-i', 'pipe:0'];
     if (opts.input) { this.closed = true; this.audioMs = opts.durationMs || 0; }
     const args = ['-hide_banner', '-loglevel', 'error', ...input, ...(filters.length ? ['-af', filters.join(',')] : []),
-      '-ac', '1', '-ar', '48000', '-c:a', 'libmp3lame', '-b:a', '64k', '-write_xing', '0', '-id3v2_version', '0',
+      '-ac', '1', '-ar', '44100', '-c:a', 'libmp3lame', '-b:a', '96k', '-write_xing', '0', '-id3v2_version', '0',
       '-flush_packets', '1', '-f', 'mp3', 'pipe:1'];
     this.proc = spawn(opts.ffmpeg || 'ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.proc.stdin.on('error', () => { /* ffmpeg went away; 'close' reports it */ });
