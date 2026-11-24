@@ -1,0 +1,17 @@
+{
+  "name": "radio-monitor-player",
+  "version": "0.1.0",
+  "description": "Plays a Radio Monitor switch's calls on Home Assistant speakers as announcements",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.0",
+    "socket.io-client": "^4.8.0"
+  },
+  "engines": { "node": ">=22" },
+  "license": "UNLICENSED"
+}

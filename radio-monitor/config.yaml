@@ -1,0 +1,27 @@
+name: Radio Monitor Player
+version: "0.1.0"
+slug: radio_monitor
+description: Plays a Radio Monitor switch's calls on the house speakers as announcements, over whatever is playing - paired by code, with channels, speakers and what is playing as entities
+url: https://github.com/geeojr/ha-addons/tree/main/radio-monitor
+arch:
+  - amd64
+  - aarch64
+startup: services
+init: false
+homeassistant_api: true
+hassio_api: true
+services:
+  - mqtt:want
+ingress: true
+ingress_port: 7130
+panel_icon: mdi:radio-handheld
+panel_title: Radio
+panel_admin: false
+ports:
+  7130/tcp: 7130
+ports_description:
+  7130/tcp: Where the speakers fetch each call's audio from. Only the audio is served here.
+options:
+  clip_host: ""
+schema:
+  clip_host: str?

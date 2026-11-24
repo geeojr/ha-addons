@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio Monitor Player</title>
+<style>
+  :root { --bg:#f4f5f7; --card:#fff; --ink:#1c1e21; --dim:#667; --line:#d9dce1; --accent:#0b6bcb; --ok:#1a8f3c; --warn:#b26a00; --bad:#c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1b2026; --ink:#e7eaee; --dim:#98a2ae; --line:#2e3640; --accent:#5aa9f5; --ok:#4cc474; --warn:#e0a040; --bad:#ef6b5c; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 16px; display:grid; gap:14px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  h1 { font-size:18px; margin:0; } h2 { font-size:15px; margin:0 0 10px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .dim { color:var(--dim); } .small { font-size:13px; }
+  button, select, input { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:7px; padding:6px 11px; }
+  button { cursor:pointer; } button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.on { background:var(--ok); border-color:var(--ok); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=text] { min-width: 260px; } input[type=number] { width: 84px; }
+  .code { font: 700 34px/1 ui-monospace, monospace; letter-spacing: 6px; padding: 10px 0; }
+  .now { font-size: 22px; font-weight: 650; }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:var(--dim); margin-right:6px; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  .problem { color:var(--bad); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap:8px; }
+  .item { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:8px; padding:7px 9px; }
+  .item.on { border-color: var(--ok); }
+  .item label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+  .item select { padding:3px 6px; font-size:13px; }
+  .group { grid-column: 1 / -1; font-size:13px; color:var(--dim); margin-top:6px; }
+  .fields { display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:10px 18px; }
+  .fields label { display:flex; flex-direction:column; gap:4px; }
+  pre { margin:0; font-size:12px; white-space:pre-wrap; color:var(--dim); max-height:220px; overflow:auto; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <div class="row" style="justify-content:space-between">
+      <h1>Radio Monitor Player</h1>
+      <span class="small dim" id="conn"></span>
+    </div>
+    <p class="problem" id="problem" hidden></p>
+    <div id="pairBox"></div>
+  </section>
+
+  <section id="playBox" hidden>
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <div class="now" id="now">Nothing is playing</div>
+        <div class="dim" id="nowSub"></div>
+      </div>
+      <div class="row">
+        <button id="arm"></button>
+        <button id="pause"></button>
+        <button id="skip" title="Leave the call that is waiting to play">Skip</button>
+        <button id="catchup" title="Let go of every call that is waiting">Catch up</button>
+      </div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label>Mode
+        <select id="mode"><option value="scan">Scan</option><option value="hybrid">Hybrid</option><option value="live">Live</option></select>
+      </label>
+      <span class="small dim" id="modeNote"></span>
+    </div>
+  </section>
+
+  <section id="chanBox" hidden>
+    <div class="row" style="justify-content:space-between">
+      <h2>Channels</h2>
+      <div class="row small"><span class="dim" id="chanCount"></span><button id="allOn">All on</button><button id="allOff">All off</button></div>
+    </div>
+    <div class="grid" id="channels"></div>
+    <p class="small dim">Which channels this player has is set at the switch, under More → Apps and profiles. Here each one is switched on or off, and given its place in line.</p>
+  </section>
+
+  <section id="spkBox" hidden>
+    <div class="row" style="justify-content:space-between">
+      <h2>Speakers</h2>
+      <div class="row small"><button id="spkRefresh">Look again</button></div>
+    </div>
+    <div class="grid" id="speakers"></div>
+    <div class="row" style="margin-top:12px">
+      <label>Announcement volume <input type="number" id="volume" min="0" max="100" step="1"></label>
+      <span class="small dim">0 leaves each speaker's own announcement volume as it is.</span>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="test1">Test sound</button>
+      <button id="test2">Test sound, made as it plays</button>
+      <span class="small dim" id="testNote">Six beeps, a second apart, on the chosen speakers.</span>
+    </div>
+  </section>
+
+  <section id="setBox" hidden>
+    <h2>How calls are played</h2>
+    <div class="fields">
+      <label>Start playing a call
+        <select id="startAt"><option value="start">while it is still going on</option><option value="end">when it has ended</option></select>
+      </label>
+      <label>Shortest call played (seconds)
+        <input type="number" id="minCallS" min="0" max="10" step="0.1">
+      </label>
+      <label>Silence before each call (ms)
+        <input type="number" id="leadMs" min="0" max="2000" step="50">
+      </label>
+      <label>Speaker start-up allowance (ms)
+        <input type="number" id="lagMs" min="0" max="5000" step="50">
+      </label>
+      <label>Loudness change (dB)
+        <input type="number" id="gainDb" min="-20" max="20" step="1">
+      </label>
+    </div>
+    <p class="small dim">A speaker plays one announcement at a time. While one is sounding the switch holds the next call, so nothing is lost and nothing overlaps. The silence gives a speaker time to turn the music down before the first word.</p>
+  </section>
+
+  <section id="haBox" hidden>
+    <h2>Home Assistant</h2>
+    <p class="small" id="haNote"></p>
+    <div class="row"><button id="dash"></button><span class="small dim" id="dashNote"></span></div>
+  </section>
+
+  <section>
+    <h2>Lately</h2>
+    <pre id="log"></pre>
+    <p class="small dim" id="ver"></p>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+let S = null, busy = false, note = '';
+
+async function api(path, body) {
+  const r = await fetch('api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'That did not work.');
+  return j;
+}
+async function act(path, body) {
+  note = '';
+  try { const j = await api(path, body ?? {}); if (j.state) { S = j.state; render(); } return j; }
+  catch (e) { note = e.message; render(); }
+}
+async function load() { if (busy) return; busy = true; try { S = await api('state'); render(); } catch (e) { /* next time */ } busy = false; }
+
+const MODE_NOTES = {
+  scan: 'One call at a time, each to its end. Channels set to Live go first, then Priority, then the rest.',
+  hybrid: 'One call at a time; a channel set to Live is played ahead of everything waiting and breaks into a call in progress at the switch. On the speakers it starts when the clip that is sounding has finished.',
+  live: 'Only the channels set to Live are played; the rest are left out.',
+};
+
+function setVal(el, v) { if (document.activeElement !== el) el.value = v; }
+
+function render() {
+  if (!S) return;
+  $('ver').textContent = 'Version ' + S.version;
+  $('conn').innerHTML = S.paired ? `<span class="dot ${S.connected ? 'ok' : 'bad'}"></span>${S.connected ? 'Connected to' : 'Not connected to'} ${esc(S.switchUrl)}${S.who ? ' as ' + esc(S.who) : ''}` : '';
+  const prob = note || S.problem;
+  $('problem').hidden = !prob; $('problem').textContent = prob || '';
+
+  // pairing
+  const pb = $('pairBox');
+  if (S.pairing) {
+    if (pb.dataset.k !== 'code' + S.pairing.code) {
+      pb.dataset.k = 'code' + S.pairing.code;
+      pb.innerHTML = `<p>In the switch's web app, open <b>Settings → Phones and apps</b> and type this code:</p><div class="code">${esc(S.pairing.code)}</div><p class="small dim">Waiting for it to be typed in at ${esc(S.pairing.url)}. The code lasts ten minutes.</p><button id="pairCancel">Cancel</button>`;
+      $('pairCancel').onclick = () => act('pair/cancel');
+    }
+  } else if (!S.paired) {
+    if (pb.dataset.k !== 'form') {
+      pb.dataset.k = 'form';
+      pb.innerHTML = `<p>This player is not paired with a switch yet.</p><div class="row"><input type="text" id="url" placeholder="Address of the switch, e.g. http://192.168.1.10:3100" value="${esc(S.switchUrl)}"><input type="text" id="name" style="min-width:160px" placeholder="Name" value="${esc(S.name)}"><button class="primary" id="pairGo">Pair</button></div><p class="small dim">The name is what this player is called at the switch.</p>`;
+      $('pairGo').onclick = () => act('pair', { url: $('url').value, name: $('name').value });
+    }
+  } else if (pb.dataset.k !== 'paired') {
+    pb.dataset.k = 'paired';
+    pb.innerHTML = `<div class="row small"><span class="dim">Paired as “${esc(S.name)}”.</span><button id="unpair">Unpair</button></div>`;
+    $('unpair').onclick = () => { if (confirm('Unpair this player from the switch?')) act('unpair'); };
+  }
+
+  for (const id of ['playBox', 'chanBox', 'spkBox', 'setBox', 'haBox']) $(id).hidden = !S.paired;
+  if (!S.paired) { renderLog(); return; }
+
+  // playing
+  const n = S.now;
+  $('now').textContent = n ? n.channel : (S.armed ? (S.paused ? 'Paused' : 'Nothing is playing') : 'Not listening');
+  const sub = [];
+  if (n) { if (n.talkgroup) sub.push(n.talkgroup); if (n.talker) sub.push(n.talker); }
+  else if (S.last) sub.push('Last: ' + S.last.channel + (S.last.talkgroup ? ' · ' + S.last.talkgroup : '') + ' at ' + new Date(S.last.at).toLocaleTimeString());
+  if (S.waiting) sub.push(S.waiting + ' waiting');
+  if (S.missed) sub.push(S.missed + ' not played');
+  $('nowSub').textContent = sub.join(' · ');
+  $('arm').textContent = S.armed ? 'Listening: on' : 'Listening: off'; $('arm').className = S.armed ? 'on' : '';
+  $('pause').textContent = S.paused ? 'Resume' : 'Pause'; $('pause').disabled = !S.armed;
+  $('skip').disabled = $('catchup').disabled = !S.armed;
+  setVal($('mode'), S.mode);
+  const lives = S.channels.filter((c) => c.on && c.role === 'live').length;
+  $('modeNote').textContent = MODE_NOTES[S.mode] + (S.mode === 'hybrid' && !lives ? ' No channel that is on is set to Live, so for now this is the same as Scan.' : '') + (S.mode === 'live' && !lives ? ' No channel that is on is set to Live, so nothing will play.' : '');
+
+  // channels
+  const on = S.channels.filter((c) => c.on).length;
+  $('chanCount').textContent = S.channels.length ? `${on} of ${S.channels.length} on` : '';
+  const ck = JSON.stringify(S.channels);
+  const cb = $('channels');
+  if (cb.dataset.k !== ck) {
+    cb.dataset.k = ck;
+    let html = '', group = null;
+    if (!S.channels.length) html = `<p class="dim">${S.connected ? 'This player has been given no channels.' : 'Waiting for the switch.'}</p>`;
+    for (const c of S.channels) {
+      if (c.group !== group) { group = c.group; if (group) html += `<div class="group">${esc(group)}</div>`; }
+      html += `<div class="item ${c.on ? 'on' : ''}"><input type="checkbox" id="c_${c.id}" data-ch="${c.id}" ${c.on ? 'checked' : ''}><label for="c_${c.id}" title="${esc(c.label)}">${esc(c.label)}</label><select data-role="${c.id}" title="Its place in line">${['scan', 'priority', 'live', 'mute'].map((r) => `<option value="${r}" ${c.role === r ? 'selected' : ''}>${r[0].toUpperCase() + r.slice(1)}</option>`).join('')}</select></div>`;
+    }
+    cb.innerHTML = html;
+  }
+
+  // speakers
+  const sk = JSON.stringify(S.speakers.map((s) => [s.entityId, s.name, s.on, s.members]));
+  const sb = $('speakers');
+  if (sb.dataset.k !== sk) {
+    sb.dataset.k = sk;
+    sb.innerHTML = S.speakers.length ? S.speakers.map((s) => `<div class="item ${s.on ? 'on' : ''}"><input type="checkbox" id="s_${esc(s.entityId)}" data-sp="${esc(s.entityId)}" ${s.on ? 'checked' : ''}><label for="s_${esc(s.entityId)}" title="${esc(s.entityId)}">${esc(s.name)}${s.group ? ` <span class="dim small">(group of ${s.members.length})</span>` : ''}</label></div>`).join('')
+      : `<p class="dim">${S.ha ? 'No speaker that can play announcements was found.' : 'Home Assistant cannot be reached from here.'}</p>`;
+  }
+  setVal($('volume'), S.settings.volume);
+  const chosen = S.speakers.filter((s) => s.on).length;
+  $('test1').disabled = $('test2').disabled = !chosen;
+
+  // settings
+  for (const k of ['startAt', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) setVal($(k), S.settings[k]);
+
+  // HA
+  $('haNote').textContent = S.mqtt ? 'Everything here is also in Home Assistant as entities of the device “Radio Monitor”: listening, pause, mode, a switch for each channel and each speaker, and what is playing.' : 'No MQTT broker was found, so there are no entities. Install the Mosquitto broker add-on and restart this one.';
+  $('dash').textContent = S.dashboard ? 'Write the dashboard again' : 'Make a dashboard';
+  $('dash').disabled = !S.mqtt;
+  $('dashNote').textContent = S.dashboard ? 'The “Radio Monitor” dashboard is kept in step with the channels and speakers; changes made to it by hand are overwritten.' : 'Adds a “Radio Monitor” dashboard to the sidebar: what is playing, the controls, the channels and the speakers.';
+  renderLog();
+}
+
+function renderLog() { $('log').textContent = (S.log || []).map((l) => new Date(l.at).toLocaleTimeString() + '  ' + l.line).join('\n'); }
+
+$('arm').onclick = () => act('arm', { on: !S.armed });
+$('pause').onclick = () => act('pause', { on: !S.paused });
+$('skip').onclick = () => act('skip');
+$('catchup').onclick = () => act('catchup');
+$('mode').onchange = (e) => act('mode', { mode: e.target.value });
+$('allOn').onclick = () => act('channels', { on: true });
+$('allOff').onclick = () => act('channels', { on: false });
+$('channels').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.ch) act('channel', { id: t.dataset.ch, on: t.checked });
+  else if (t.dataset.role) act('channel', { id: t.dataset.role, role: t.value });
+});
+$('speakers').addEventListener('change', (e) => { if (e.target.dataset.sp) act('speaker', { entityId: e.target.dataset.sp, on: e.target.checked }); });
+$('spkRefresh').onclick = () => act('speakers/refresh');
+$('volume').onchange = (e) => act('settings', { volume: e.target.value });
+for (const k of ['startAt', 'minCallS', 'leadMs', 'lagMs', 'gainDb']) $(k).onchange = (e) => act('settings', { [k]: e.target.value });
+$('test1').onclick = async () => { $('testNote').textContent = 'Sent. Six beeps, a second apart.'; await act('test', { paced: false }); };
+$('test2').onclick = async () => { $('testNote').textContent = 'Sent. If the first beep comes within two or three seconds, the speakers can play a call while it is still going on. If they all come after about seven seconds, set “Start playing a call” to “when it has ended”.'; await act('test', { paced: true }); };
+$('dash').onclick = () => act('dashboard', {});
+
+load();
+setInterval(load, 1500);
+</script>
+</body>
+</html>
