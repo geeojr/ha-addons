@@ -11,7 +11,8 @@
  *   3. GET  {api}/davinci/policy/{id}/start -> flow ids
  *   4. POST customHTMLTemplate {continue}   -> login form step
  *   5. POST customHTMLTemplate {username,password}
- *   6. POST customHTMLTemplate {continue}   -> may already carry the session token;
+ *   6. POST customHTMLTemplate {continue}   -> may already carry the session token, or may ask
+ *      whether to set up multifactor sign-in (answered No, one more POST);
  *      otherwise 7/8. POST setCookieWithoutUser (complete) twice
  *   9. POST evergy.com {post_processing_api} with the token -> site session cookies
  *  10. GET  /api/sso/jwt                   -> Opower bearer (response header "jwt")
@@ -75,6 +76,12 @@ async function json(r, what) {
   try { return JSON.parse(t); } catch { throw new Error(`${what}: not JSON: ${t.slice(0, 120)}`); }
 }
 
+/** Names of the form fields a widget step is asking for (empty when it is a pass-through step). */
+function fieldNames(step) {
+  const v = step && step.screen && step.screen.properties && step.screen.properties.formFieldsList && step.screen.properties.formFieldsList.value;
+  return Array.isArray(v) ? v.map((f) => f.propertyName).filter(Boolean) : [];
+}
+
 /**
  * Sign in; resolves { jar, jwt } (the Opower bearer). Throws AuthError (invalidAuth) for a bad
  * username/password or if the site asks for something else (a verification step), plain Error
@@ -105,8 +112,26 @@ async function login(username, password, log = () => {}) {
   if (sub.httpResponseCode && sub.httpResponseCode >= 400) throw new AuthError(`Evergy sign-in refused: ${sub.message || sub.httpResponseCode}`);
   id = sub.id;
 
-  const next = await json(await widget(`connections/${connectionId}/capabilities/customHTMLTemplate`, { id, eventName: 'continue' }), 'after credentials');
+  let next = await json(await widget(`connections/${connectionId}/capabilities/customHTMLTemplate`, { id, eventName: 'continue' }), 'after credentials');
   id = next.id; connectionId = next.connectionId || connectionId;
+  // Since Dec 2026 Evergy may ask "Do you want to secure your account by setting up multifactor
+  // authentication?" here. An unattended sync cannot enter codes, so it answers No.
+  if (fieldNames(next).includes('secure-account-option')) {
+    log('Evergy offered multifactor sign-in setup; answering No');
+    const no = await json(await widget(`connections/${connectionId}/capabilities/customHTMLTemplate`, {
+      id, eventName: 'continue',
+      nextEvent: { constructType: 'skEvent', eventName: 'continue', params: [], eventType: 'post', postProcess: {} },
+      parameters: { buttonType: 'form-submit', buttonValue: 'Next', 'secure-account-option': 'No' },
+    }), 'decline multifactor setup');
+    id = no.id; connectionId = no.connectionId || connectionId;
+    next = no;
+    if (!no.access_token && no.capabilityName === 'customHTMLTemplate' && !fieldNames(no).length) {
+      next = await json(await widget(`connections/${connectionId}/capabilities/customHTMLTemplate`, { id, eventName: 'continue' }), 'after multifactor answer');
+      id = next.id; connectionId = next.connectionId || connectionId;
+    }
+  }
+  const asked = fieldNames(next).filter((f) => f !== 'buttonValue');
+  if (!next.access_token && asked.length) throw new AuthError(`Evergy sign-in is asking for something this app cannot answer: ${asked.join(', ')}`);
   if (next.access_token) token = next.access_token;
   else {
     const c1 = await json(await widget(`connections/${connectionId}/capabilities/setCookieWithoutUser`, { eventName: 'complete', parameters: {}, id }), 'complete 1');
