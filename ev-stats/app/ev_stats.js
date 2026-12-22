@@ -235,7 +235,7 @@ async function detect(w, states, nowMs) {
   const vehicles = config.vehicles.filter((v) => v.enabled && v.plug_entity);
   const hist = await rawStates(w, [...chargers.map(([, c]) => c.status), ...vehicles.map((v) => v.plug_entity)], nowMs - dc.lookback_hours * HOUR, nowMs);
   const cTr = {}, vTr = {};
-  for (const [name, c] of chargers) cTr[name] = D.transitions(hist[c.status], D.chargerPlugged);
+  for (const [name, c] of chargers) cTr[name] = D.transitions(hist[c.status], D.chargerPlugged, MIN_MS); // a status flicker under a minute is not an unplug
   for (const v of vehicles) vTr[v.id] = D.transitions(hist[v.plug_entity], D.binaryOn);
   const events = dc.enabled ? D.matchPlugins(cTr, vTr, dc.before_minutes * MIN_MS, dc.after_minutes * MIN_MS, 2 * MIN_MS, dc.lookback_hours * HOUR) : [];
   const res = {};
@@ -343,7 +343,9 @@ function setAssignments(v, list) {
   const names = Object.keys(config.chargers);
   const out = list.map((a) => { const [y, m, d] = String(a.from || '').split('-').map(Number); return { at: y ? localMs(y, m, d) : 0, charger: names.find((n) => n.toLowerCase() === String(a.charger || '').toLowerCase()) || null }; }).sort((a, b) => a.at - b.at);
   if (out.length) out[0].at = 0;
+  const changed = R.firstDifference(state.assignments[v.id] || [], out);
   state.assignments[v.id] = out; saveState();
+  return changed;
 }
 /** The vehicle's latest charging sessions (newest first) with the charger that was assigned and the match verdict. */
 function sessionList(v, limit = 25) {
@@ -707,7 +709,10 @@ async function api(req, res, url) {
   if (req.method === 'POST' && p === '/api/assignments') { // { vehicle, list: [{from, charger}] } then rebuild that vehicle
     const b = await readBody(req); const v = config.vehicles.find((x) => x.id === b.vehicle);
     if (!v) return json(res, 400, { error: 'unknown vehicle' });
-    setAssignments(v, Array.isArray(b.list) ? b.list : []);
+    const changed = setAssignments(v, Array.isArray(b.list) ? b.list : []);
+    // a change inside the raw days only recomputes from there, keeping the older raw hours (a rebuild would redo them from the coarser statistics)
+    if (changed == null) return json(res, 200, await poll());
+    if (changed >= Date.now() - config.raw_days * DAY) { state.recompute_from[v.id] = Math.min(state.recompute_from[v.id] ?? changed, changed); log(`${v.name}: charger history edited; recomputing from ${new Date(changed).toISOString()}`); return json(res, 200, await poll()); }
     return json(res, 200, await poll({ rebuild: v.id }));
   }
   json(res, 404, { error: 'not found' });

@@ -92,3 +92,18 @@ test('resolvePort(): manual beats detection until the port is unplugged; detecti
   assert.deepEqual([D.resolvePort({ ...base, ev: null, fallback: 'r1s' }).occupant, D.resolvePort({ ...base, ev: null, fallback: 'r1s' }).confidence], ['r1s', 'history']);
   assert.equal(D.resolvePort({ ...base, plugged: null }).occupant, undefined);
 });
+
+test('transitions(): a charger status that flickers through available is one plug-in', () => {
+  // North, 2026-12-01: plugged_in, paused, available for 2 s, plugged_in again; the R1S plug sensor turned on 2 s before the first
+  const sec = (n, st) => ({ s: st, lu: T0 / 1000 + n });
+  const rows = [sec(0, 'available'), sec(100, 'plugged_in'), sec(101, 'paused'), sec(106, 'available'), sec(108, 'plugged_in'), sec(109, 'waiting')];
+  assert.equal(D.transitions(rows, D.chargerPlugged).filter((t) => t.on).length, 2);
+  const tr = D.transitions(rows, D.chargerPlugged, 60000);
+  assert.deepEqual(tr.map((t) => [t.t - T0, t.on]), [[100000, true]]);
+  const ev = D.matchPlugins({ North: tr }, { r1s: D.transitions([sec(0, 'off'), sec(98, 'on')], D.binaryOn) });
+  assert.equal(ev.length, 1); assert.equal(ev[0].vehicle, 'r1s');
+  const r = D.resolvePort({ plugged: true, statusT: T0 + 109000, ev: ev[0], unplugs: tr.filter((t) => !t.on).map((t) => t.t), nowMs: T0 + 3600000 });
+  assert.equal(r.occupant, 'r1s'); assert.equal(r.confidence, 'high');
+  // a real unplug (longer than the limit) still counts
+  assert.deepEqual(D.transitions([sec(0, 'available'), sec(10, 'plugged_in'), sec(300, 'available'), sec(400, 'plugged_in')], D.chargerPlugged, 60000).map((t) => t.on), [true, false, true]);
+});

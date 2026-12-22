@@ -13,7 +13,7 @@ and turns them into one row per hour per vehicle:
 | battery energy in | state-of-charge increases × pack capacity (anywhere) |
 | home energy | left-Riemann integral of the assigned charger's kW samples (a sample holds until the next one, so the long 0 kW gap before a charge adds nothing) |
 | home cost | home energy × the TOU rate of that hour, from the `plans` attribute of the rate sensor (`sensor.electricity_rate`) |
-| away energy | battery energy in − home energy × charging efficiency, floored at 0 — energy that must have come from somewhere else (DC fast charging). Only computed for hours where the home charger's data exists. The car reports its state of charge late (and an hourly mean lags by up to an hour), so an hour's unused home credit may still be claimed by the next hour before anything counts as away charging |
+| away energy | battery energy in − home energy × charging efficiency, floored at 0 — energy that must have come from somewhere else (DC fast charging). Not computed for hours where the assigned charger's data is missing; with no port assigned, every gain is away energy. The car reports its state of charge late (and an hourly mean lags by up to an hour), so an hour's unused home credit may still be claimed by the next hour before anything counts as away charging |
 
 **Charging session check.** Consecutive hours with energy from the assigned port form a session. When
 the vehicle's battery gain during the session (and up to *lag hours* after it, before the next
@@ -103,7 +103,7 @@ changes nothing. Versions before 1.3.0 read an `input_select` helper per vehicle
 Give each charger its **status sensor** (any state other than `available` / `unavailable` /
 `unknown` counts as plugged in) and each vehicle its **plug sensor** (`binary_sensor`). Every run
 looks at the last *lookback hours* of both: a charger's plug-in is matched to the vehicle whose plug
-sensor turned on closest in time, within *before* / *after* minutes, each vehicle event used once.
+sensor turned on closest in time, within *before* / *after* minutes, each vehicle event used once. A charger status that drops back to unplugged for under a minute (a flicker while the car and the charger negotiate) is ignored.
 The result is kept per port and published as `select.<prefix>_charger_<port>_vehicle`: the vehicle's name,
 `Unknown` while something nobody claimed is plugged in, or `None` when the port is free. Attributes: `status`,
 `plugged`, `since`, `confidence`, `plug_delay_s`, `manual`, `candidates`. Confidence:

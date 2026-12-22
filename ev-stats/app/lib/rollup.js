@@ -90,7 +90,7 @@ function rowsFromRaw(o) {
   const nosoc = !o.soc.length || !(o.capacityKwh > 0);
   const rows = {};
   for (let h = hourOf(o.fromMs); h < hourOf(o.toMs - 1) + 1; h++) {
-    const ch = o.chargerAt(h); const known = !!(ch && kwh[ch]); const home = known ? kwh[ch][h] || 0 : 0;
+    const ch = o.chargerAt(h); const known = !ch || !!kwh[ch]; const home = ch && kwh[ch] ? kwh[ch][h] || 0 : 0; // no port assigned: home is known to be 0
     rows[h] = finish({ mi: mi[h] || 0, pack: e[h] ? e[h].pack : 0, drive: e[h] ? e[h].drive : 0, chg: e[h] ? e[h].chg : 0, home, src: 'raw', nosoc, nohome: !known }, o.rateAt(h), o.efficiency);
   }
   return rows;
@@ -111,7 +111,7 @@ function rowsFromStats(o) {
   for (let h = hourOf(o.fromMs); h < hourOf(o.toMs - 1) + 1; h++) {
     let mi = odo.get(h); mi = mi > 0 && mi < 1000 ? mi : 0;
     const nosoc = !soc.has(h) || !(o.capacityKwh > 0); const d = nosoc ? 0 : soc.get(h);
-    const ch = o.chargerAt(h); const p = ch && pw[ch] ? pw[ch].get(h) : null; const nohome = p == null;
+    const ch = o.chargerAt(h); const p = ch && pw[ch] ? pw[ch].get(h) : null; const nohome = !!ch && p == null; // no port assigned: home is known to be 0
     const home = p > 0 ? p : 0;
     const pack = d < 0 ? -d : 0;
     rows[h] = finish({ mi, pack, drive: mi > 0 ? pack : 0, chg: d > 0 ? d : 0, home, src: 'stat', nosoc, nohome }, o.rateAt(h), o.efficiency);
@@ -119,7 +119,7 @@ function rowsFromStats(o) {
   return rows;
 }
 
-/** Price the home energy, estimate away charging (only when the home charger's data exists), round, drop false flags. */
+/** Price the home energy, estimate away charging (not when the assigned charger's data is missing; with no port assigned every gain is away), round, drop false flags. */
 function finish(r, rate, eff) {
   r.cost = rate != null ? r.home * rate : 0;
   r.away = r.nohome ? 0 : Math.max(0, r.chg - r.home * (eff || 0.9));
@@ -297,4 +297,15 @@ function compact(r) { const c = { src: r.src }; for (const k of Object.keys(EMPT
 function expand(c) { return { ...EMPTY, ...(c || {}) }; }
 const r1 = (v) => Math.round(v * 10) / 10, r2 = (v) => Math.round(v * 100) / 100, r4 = (v) => Math.round(v * 10000) / 10000;
 
-module.exports = { HOUR, hourOf, num, samples, integrateHours, milesByHour, movedBetween, socByHour, rowsFromRaw, rowsFromStats, sessions, validateSessions, settleAway, gallonsPerMile, driveRate, windowMetrics, compact, expand, EMPTY };
+/**
+ * Two charger histories [{at (ms), charger}] (sorted): the earliest time from which they name a different charger,
+ * or null when they describe the same thing (entries that repeat the charger before them change nothing).
+ */
+function firstDifference(a, b) {
+  const at = (list, t) => { let c = null; for (const x of list) { if (x.at <= t) c = x.charger || null; else break; } return c; };
+  const times = [...new Set([...a, ...b].map((x) => x.at))].sort((x, y) => x - y);
+  for (const t of times) if (at(a, t) !== at(b, t)) return t;
+  return null;
+}
+
+module.exports = { firstDifference, HOUR, hourOf, num, samples, integrateHours, milesByHour, movedBetween, socByHour, rowsFromRaw, rowsFromStats, sessions, validateSessions, settleAway, gallonsPerMile, driveRate, windowMetrics, compact, expand, EMPTY };

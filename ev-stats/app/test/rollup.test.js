@@ -161,3 +161,19 @@ test('energy-based fuel equivalent: measured kWh/mi -> gallons, raw rate preferr
   assert.equal(R.driveRate(rows), 0.5);
   assert.equal(R.windowMetrics({}, h0, h0, { mpg: 20, grade: 'regular', priceAt: () => 4, efficiency: 0.9, awayRate: 0 }).energy_basis, null);
 });
+
+test('no port assigned: a battery gain is away charging, not "no data"', () => {
+  const rows = R.rowsFromRaw({ odo: [s(0, 0)], soc: [s(0, 40), s(30, 60)], power: { North: [s(0, 0)] }, capacityKwh: 100, efficiency: 0.9, fromMs: T0, toMs: T0 + H, chargerAt: () => null, rateAt: () => 0.1 });
+  const r = rows[R.hourOf(T0)];
+  assert.equal(r.nohome, undefined); assert.equal(r.home, 0); assert.equal(r.away, 20);
+  const st = R.rowsFromStats({ stats: { odo: [], soc: [{ start: T0 - H, mean: 40 }, { start: T0, mean: 60 }], power: {} }, capacityKwh: 100, efficiency: 0.9, fromMs: T0, toMs: T0 + H, chargerAt: () => null, rateAt: () => 0.1 });
+  assert.equal(st[R.hourOf(T0)].nohome, undefined); assert.equal(st[R.hourOf(T0)].away, 20);
+});
+
+test('firstDifference(): where two charger histories start to disagree', () => {
+  const old = [{ at: 0, charger: 'North' }, { at: 100, charger: 'North' }, { at: 200, charger: null }, { at: 300, charger: 'North' }];
+  assert.equal(R.firstDifference(old, [{ at: 0, charger: 'North' }]), 200);
+  assert.equal(R.firstDifference(old, old.slice()), null);
+  assert.equal(R.firstDifference([{ at: 0, charger: 'North' }, { at: 100, charger: 'North' }], [{ at: 0, charger: 'North' }]), null);
+  assert.equal(R.firstDifference([], [{ at: 0, charger: 'South' }]), 0);
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+- A charger whose status flickers through `available` for a few seconds at plug-in (the car and the charger negotiating) is one plug-in. It was read as an unplug and a second plug-in nobody claimed, so the port went to `Unknown` and was taken off the vehicle that had just plugged in: the charge that followed was not booked to it. An off period under one minute is now ignored.
+- Editing a vehicle's charger history only recomputes from the first change when that is inside the raw days, instead of rebuilding the whole history from the coarser statistics.
+- A battery gain while the vehicle has no port assigned is away charging. It was treated like missing charger data and counted nowhere, which hid a DC fast charge.
+
 ## 1.3.0
 - The add-on keeps each vehicle's port itself; the `input_select` charger helpers are no longer read or switched and can be deleted (the vehicle setting is gone; the charger history carries on unchanged). Detection writes the history from the plug-in time and the affected hours are recomputed.
 - `select.<prefix>_charger_<port>_vehicle` per port replaces `sensor.<prefix>_charger_<port>_vehicle`: state = the vehicle on it, `Unknown` or `None`. Choosing a vehicle or `Unknown` is a manual choice (confidence `manual`) that beats detection and is cleared when that port is unplugged; chosen while the port is free, it applies to the next plug-in. `Auto` goes back to detection. The same chooser is in the panel's Ports table (`POST /api/port`). Commands arrive over HA's websocket, no MQTT client needed.

@@ -8,13 +8,21 @@
 const { rateInfo } = require('./tou_rates');
 const HOUR = 3600000, MIN = 60000;
 
-/** History rows [{s, lu}] -> transitions [{t (ms), on (bool), from, to}] of a boolean-ish state (isOn(s)). unknown/unavailable are ignored. */
-function transitions(rows, isOn) {
+/**
+ * History rows [{s, lu}] -> transitions [{t (ms), on (bool), from, to}] of a boolean-ish state (isOn(s)). unknown/unavailable are ignored.
+ * minOffMs > 0 drops an off period shorter than that (off and the on that follows): a charger whose status flickers
+ * through `available` for a few seconds while the car and the charger negotiate is one plug-in, not an unplug and a second car.
+ */
+function transitions(rows, isOn, minOffMs = 0) {
   const out = []; let prev = null;
   for (const r of rows || []) {
     const s = String(r.s); if (s === 'unknown' || s === 'unavailable' || s === '') continue;
     const on = !!isOn(s);
-    if (prev !== null && on !== prev.on) out.push({ t: Math.round(r.lu * 1000), on, from: prev.s, to: s });
+    if (prev !== null && on !== prev.on) {
+      const t = Math.round(r.lu * 1000), last = out[out.length - 1];
+      if (on && minOffMs > 0 && last && !last.on && t - last.t < minOffMs) out.pop();
+      else out.push({ t, on, from: prev.s, to: s });
+    }
     prev = { on, s };
   }
   return out;
